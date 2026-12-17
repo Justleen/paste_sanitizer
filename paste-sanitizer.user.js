@@ -4,7 +4,7 @@
 // @homepage     https://github.com/Justleen/paste_sanitizer
 // @homepageURL  https://github.com/Justleen/paste_sanitizer
 // @supportURL   https://github.com/Justleen/paste_sanitizer/issues
-// @version      1.8.3
+// @version      1.8.4
 // @description  Find & replace text when you paste using your own dictionary (literal strings or regex).
 // @match        *://*/*
 // @run-at       document-start
@@ -331,8 +331,18 @@ Acme Corp | Acme BV | ACME => [COMPANY]
   const TOKENS = ['IPADDR', 'USERNAME', 'PASSWD', 'PRIVKEY', 'SSLCERT', 'PUBKEY', 'PEMDATA', 'SSHKEY', 'KEYFP'];
   const countIn = (str, tok) => str.split(tok).length - 1;
 
+  // Text copied from Outlook / OWA, Word, Teams etc. is full of look-alike characters:
+  // non-breaking spaces ("John Doe" with U+00A0), zero-width spaces, soft hyphens and
+  // curly quotes. They make "John Doe", "password": "x" or 10.0.0.5 invisible to the rules,
+  // so they're turned into plain characters first (only used when something gets replaced).
+  const normalize = (s) => s
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\u00AD\u180E\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"');
+
   function sanitize(input, rules = getRules()) {
-    let text = input;
+    let text = normalize(input);
     let count = 0;
     const details = new Map(); // label → number of replacements
     const add = (label, n) => {
@@ -402,7 +412,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     if (!original) return;
 
     const { text, count, details } = sanitize(original);
-    if (!count || text === original) return; // untouched → native paste
+    if (!count) return; // nothing replaced → native paste, formatting kept
 
     const target = e.composedPath()[0];
     e.preventDefault();
