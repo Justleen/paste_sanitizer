@@ -48,7 +48,7 @@ john.doe@acme.com | jdoe | John Doe => [ME]
 secret-word =>
 ```
 
-- `find => replace` replaces every exact match.
+- `find => replace` replaces every match. With **Ignore capitals in keywords** on (the default), `leen` also catches `Leen` and `LEEN`; switch it off in settings for exact-case matching.
 - `one | two | three => replace` lists several keywords for the same replacement. Spaces around `|` are ignored, longer keywords are tried first (so `Acme Corp` is replaced whole before `Acme`), and `\|` matches a literal `|`.
 - **Domain names** in a keyword rule (like `acme.nl` above) also match all their subdomains, in any case, as a whole name. `https://git.acme.nl/x`, `jan@acme.nl` and `WIKI.INTRANET.ACME` become `https://[DOMAIN]/x`, `jan@[DOMAIN]` and `[DOMAIN]`, while `notacme.nl` and `acme.nl.evil.com` are not hit by this rule. The **Domains in the dictionary** switch at the top of the settings panel turns these domain rules on or off. `*.acme.nl` works the same as `acme.nl`.
 - `/pattern/flags => replace` is a JavaScript regex, always replacing all matches. Use `$1`, `$2` for groups.
