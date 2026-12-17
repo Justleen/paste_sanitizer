@@ -4,7 +4,7 @@
 // @homepage     https://github.com/Justleen/paste_sanitizer
 // @homepageURL  https://github.com/Justleen/paste_sanitizer
 // @supportURL   https://github.com/Justleen/paste_sanitizer/issues
-// @version      1.8.4
+// @version      1.9.0
 // @description  Find & replace text when you paste using your own dictionary (literal strings or regex).
 // @match        *://*/*
 // @run-at       document-start
@@ -20,7 +20,8 @@
   // Defaults
   // ---------------------------------------------------------------------------
   const DEFAULT_RULES = `# Your own find & replace rules, one per line:
-#   find => replace                exact text, also inside longer words
+#   find => replace                exact text, also inside longer words (any capitals if
+#                                  "Ignore capitals in keywords" is on)
 #   one | two | three => replace   several keywords for one replacement (\\| = a literal |)
 #   acme.nl | corp.acme => x       domain names also match subdomains (git.acme.nl), any case;
 #                                  switch "Domains in the dictionary" at the top turns them on/off
@@ -47,6 +48,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     detectPass: true,
     detectKeys: true,
     dictDomains: true,
+    ignoreCase: true,
     disabledHosts: [],
   };
 
@@ -305,14 +307,17 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     return r;
   }
   const currentBuiltinOpts = () => ({
-    detectIP: get('detectIP'), detectUser: get('detectUser'), detectPass: get('detectPass'), detectKeys: get('detectKeys'), dictDomains: get('dictDomains'),
+    detectIP: get('detectIP'), detectUser: get('detectUser'), detectPass: get('detectPass'), detectKeys: get('detectKeys'), dictDomains: get('dictDomains'), ignoreCase: get('ignoreCase'),
     detectFQDN: get('detectFQDN'), fqdnNumbered: get('fqdnNumbered'),
   });
 
   // Keyword & domain rules first (your exact values win), then built-in detectors, then regex rules
   // keyword & domain rules longest first, so john.doe@acme.com beats acme.com and intranet.acme beats ACME
-  const orderRules = (dict, builtins, domainsOn = true) => [
+  // ignoreCase: keyword rules also match other capitals (leen → Leen, LEEN)
+  const caseless = (r) => ({ ...r, re: new RegExp(r.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') });
+  const orderRules = (dict, builtins, domainsOn = true, ignoreCase = false) => [
     ...dict.filter((r) => r.type === 'literal' || (r.type === 'domain' && domainsOn))
+      .map((r) => (r.type === 'literal' && ignoreCase ? caseless(r) : r))
       .sort((a, b) => b.find.length - a.find.length),
     ...builtins,
     ...dict.filter((r) => r.type === 'regex'),
@@ -323,7 +328,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     const text = get('rulesText');
     const opts = currentBuiltinOpts();
     const key = text + '\u0000' + JSON.stringify(opts);
-    if (key !== cache.key) cache = { key, rules: orderRules(parseRules(text).rules, builtinRules(opts), opts.dictDomains) };
+    if (key !== cache.key) cache = { key, rules: orderRules(parseRules(text).rules, builtinRules(opts), opts.dictDomains, opts.ignoreCase) };
     return cache.rules;
   }
 
@@ -352,7 +357,13 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     };
     for (const r of rules) if (r.reset) r.reset();
     for (const r of rules) {
-      if (r.type === 'literal') {
+      if (r.type === 'literal' && r.re) {
+        const m = text.match(r.re);
+        if (m) {
+          add(labelOf(r.replace), m.length);
+          text = text.replace(r.re, () => r.replace);
+        }
+      } else if (r.type === 'literal') {
         const parts = text.split(r.find);
         if (parts.length > 1) {
           add(labelOf(r.replace), parts.length - 1);
@@ -573,6 +584,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     };
     const notifyCb = cb('notify', 'Show red warning when something is replaced');
     const domCb = cb('dictDomains', 'Domains in the dictionary (incl. subdomains)');
+    const caseCb = cb('ignoreCase', 'Ignore capitals in keywords (leen = Leen = LEEN)');
     const ipCb = cb('detectIP', 'IP addresses → IPADDR');
     const userCb = cb('detectUser', 'Usernames → USERNAME');
     const passCb = cb('detectPass', 'Passwords → PASSWD');
@@ -588,7 +600,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
         detectIP: ipCb.input.checked, detectUser: userCb.input.checked, detectPass: passCb.input.checked,
         detectKeys: keysCb.input.checked,
         detectFQDN: fqdnCb.input.checked, fqdnNumbered: numCb.input.checked,
-      }), domCb.input.checked);
+      }), domCb.input.checked, caseCb.input.checked);
       errBox.textContent = errors.join('\n');
       const { text, count } = sanitize(testIn.value, rules);
       testOut.value = text;
@@ -597,13 +609,14 @@ Acme Corp | Acme BV | ACME => [COMPANY]
         : `${parsed.rules.length} dictionary rule(s) + built-in detectors`;
     }
     rulesTa.addEventListener('input', refresh);
-    for (const c of [domCb, ipCb, userCb, passCb, keysCb, fqdnCb, numCb]) c.input.addEventListener('change', refresh);
+    for (const c of [domCb, caseCb, ipCb, userCb, passCb, keysCb, fqdnCb, numCb]) c.input.addEventListener('change', refresh);
     testIn.addEventListener('input', refresh);
 
     function save() {
       set('rulesText', rulesTa.value);
       set('notify', notifyCb.input.checked);
       set('dictDomains', domCb.input.checked);
+      set('ignoreCase', caseCb.input.checked);
       set('detectIP', ipCb.input.checked);
       set('detectUser', userCb.input.checked);
       set('detectPass', passCb.input.checked);
@@ -619,7 +632,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
 
     const panel = h('div', { className: 'p' },
       h('h2', {}, '🧼 Paste Sanitizer'),
-      h('div', { className: 'opts' }, domCb.el, notifyCb.el, siteCb.el),
+      h('div', { className: 'opts' }, domCb.el, caseCb.el, notifyCb.el, siteCb.el),
       h('h3', {}, 'Built-in detectors'),
       h('div', { className: 'opts' }, ipCb.el, userCb.el, passCb.el, keysCb.el),
       h('div', { className: 'opts', style: 'margin-top:6px' },
