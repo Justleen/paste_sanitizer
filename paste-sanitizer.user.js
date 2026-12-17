@@ -4,7 +4,7 @@
 // @homepage     https://github.com/Justleen/paste_sanitizer
 // @homepageURL  https://github.com/Justleen/paste_sanitizer
 // @supportURL   https://github.com/Justleen/paste_sanitizer/issues
-// @version      1.9.0
+// @version      1.10.0
 // @description  Find & replace text when you paste using your own dictionary (literal strings or regex).
 // @match        *://*/*
 // @run-at       document-start
@@ -29,7 +29,7 @@
 #   find =>                        empty right side deletes the match
 # \\n and \\t work in the replacement. Lines starting with # are comments.
 # Order per paste: keyword & domain rules (longest keyword first) → keys & certificates →
-# username, password, domain and IP detectors → regex rules (top to bottom).
+# username, password, domain, IP and phone detectors → regex rules (top to bottom).
 
 acme.nl | acme-corp.com | intranet.acme => [DOMAIN]
 john.doe@acme.com | jdoe | John Doe => [ME]
@@ -42,6 +42,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     rulesText: DEFAULT_RULES,
     notify: true,
     detectIP: true,
+    detectPhone: true,
     detectFQDN: true,
     fqdnNumbered: true,
     detectUser: true,
@@ -153,6 +154,23 @@ Acme Corp | Acme BV | ACME => [COMPANY]
   const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
   const IPV4 = new RegExp(`(?<![\\d.])(?:${OCTET}\\.){3}${OCTET}(?![\\d]|\\.\\d)`, 'g');
 
+
+  // ---- Dutch phone numbers ---------------------------------------------------
+  // 06-12345678, 020 123 4567, 0546-123456, (020) 1234567, 088-1234567, 0800-1234,
+  // 0900-1234567, +31 6 12345678, 0031 20 1234567, +31 (0)6 12 34 56 78
+  const PSEP = '[ \\t]?[.\\-]?[ \\t]?'; // optional space, dash or dot between digits (never a newline)
+  const pd = (n) => `(?:${PSEP}\\d){${n}}`;
+  const PHONE_NL = new RegExp('(?<![\\w+@/.\\-])(?:' + [
+    `0(?:800|90[069])${pd(4)}(?:${pd(3)})?`, // freephone / paid service numbers
+    `(?:\\+|00)31${PSEP}(?:\\(0\\)${PSEP})?[1-9]${pd(8)}`, // international
+    `\\(0[1-9]\\d\\)${PSEP}\\d${pd(6)}`, // (020) 1234567
+    `\\(0[1-9]\\d\\d\\)${PSEP}\\d${pd(5)}`, // (0546) 123456
+    `0[1-9]${pd(8)}`, // national: 10 digits starting with 0
+  ].join('|') + ')(?![.\\-]?\\d|\\w)', 'g');
+  // dates followed by a time are not phone numbers: 01-12-2026 14:30, 01.12.26 14:30
+  const DATE_4 = /^\d{1,2}([.\-/])\d{1,2}\1(?:19|20)\d\d(?!\d)/;
+  const DATE_2 = /^\d{1,2}([.\-/])\d{1,2}\1\d\d(?!\d)/;
+  const notPhone = (m, rest) => DATE_4.test(m) || (DATE_2.test(m) && /^:\d/.test(rest));
 
   // ---- Domains / FQDNs -------------------------------------------------------
   const CC_TLDS = ('ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz ' +
@@ -304,10 +322,16 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       r.push({ type: 'regex', re: IPV6, replace: TOK.ip });
       r.push({ type: 'regex', re: IPV4, replace: TOK.ip });
     }
+    if (o.detectPhone) {
+      r.push({
+        type: 'fn', label: 'PHONE', re: PHONE_NL,
+        fn: (m, off, str) => (notPhone(m, str.slice(off + m.length)) ? m : 'PHONE'),
+      });
+    }
     return r;
   }
   const currentBuiltinOpts = () => ({
-    detectIP: get('detectIP'), detectUser: get('detectUser'), detectPass: get('detectPass'), detectKeys: get('detectKeys'), dictDomains: get('dictDomains'), ignoreCase: get('ignoreCase'),
+    detectIP: get('detectIP'), detectPhone: get('detectPhone'), detectUser: get('detectUser'), detectPass: get('detectPass'), detectKeys: get('detectKeys'), dictDomains: get('dictDomains'), ignoreCase: get('ignoreCase'),
     detectFQDN: get('detectFQDN'), fqdnNumbered: get('fqdnNumbered'),
   });
 
@@ -586,6 +610,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     const domCb = cb('dictDomains', 'Domains in the dictionary (incl. subdomains)');
     const caseCb = cb('ignoreCase', 'Ignore capitals in keywords (leen = Leen = LEEN)');
     const ipCb = cb('detectIP', 'IP addresses → IPADDR');
+    const phoneCb = cb('detectPhone', 'Dutch phone numbers → PHONE');
     const userCb = cb('detectUser', 'Usernames → USERNAME');
     const passCb = cb('detectPass', 'Passwords → PASSWD');
     const keysCb = cb('detectKeys', 'SSH keys & certificates → SSHKEY / PRIVKEY / SSLCERT');
@@ -597,7 +622,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       const parsed = parseRules(rulesTa.value);
       const errors = parsed.errors;
       const rules = orderRules(parsed.rules, builtinRules({
-        detectIP: ipCb.input.checked, detectUser: userCb.input.checked, detectPass: passCb.input.checked,
+        detectIP: ipCb.input.checked, detectPhone: phoneCb.input.checked, detectUser: userCb.input.checked, detectPass: passCb.input.checked,
         detectKeys: keysCb.input.checked,
         detectFQDN: fqdnCb.input.checked, fqdnNumbered: numCb.input.checked,
       }), domCb.input.checked, caseCb.input.checked);
@@ -609,7 +634,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
         : `${parsed.rules.length} dictionary rule(s) + built-in detectors`;
     }
     rulesTa.addEventListener('input', refresh);
-    for (const c of [domCb, caseCb, ipCb, userCb, passCb, keysCb, fqdnCb, numCb]) c.input.addEventListener('change', refresh);
+    for (const c of [domCb, caseCb, ipCb, phoneCb, userCb, passCb, keysCb, fqdnCb, numCb]) c.input.addEventListener('change', refresh);
     testIn.addEventListener('input', refresh);
 
     function save() {
@@ -618,6 +643,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       set('dictDomains', domCb.input.checked);
       set('ignoreCase', caseCb.input.checked);
       set('detectIP', ipCb.input.checked);
+      set('detectPhone', phoneCb.input.checked);
       set('detectUser', userCb.input.checked);
       set('detectPass', passCb.input.checked);
       set('detectKeys', keysCb.input.checked);
@@ -634,7 +660,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       h('h2', {}, '🧼 Paste Sanitizer'),
       h('div', { className: 'opts' }, domCb.el, caseCb.el, notifyCb.el, siteCb.el),
       h('h3', {}, 'Built-in detectors'),
-      h('div', { className: 'opts' }, ipCb.el, userCb.el, passCb.el, keysCb.el),
+      h('div', { className: 'opts' }, ipCb.el, phoneCb.el, userCb.el, passCb.el, keysCb.el),
       h('div', { className: 'opts', style: 'margin-top:6px' },
         fqdnCb.el, numCb.el),
       h('h3', {}, 'Dictionary'),
