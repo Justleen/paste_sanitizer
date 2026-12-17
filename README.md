@@ -19,7 +19,7 @@ Each one can be switched off in settings. They run after your keyword rules and 
 | Detector | Example in | Example out |
 |---|---|---|
 | IP addresses (IPv4 + IPv6) | `ping 10.0.0.5`, `fe80::1` | `ping IPADDR`, `IPADDR` |
-| Dutch phone numbers | `06-12345678`, `+31 (0)20 123 4567`, `0800-1234` | `PHONE` |
+| Phone numbers | `06-12345678`, `+31 (0)20 123 4567`, `0800-1234`, `+32 2 123 45 67` | `PHONE` |
 | Usernames | `--user=root`, `"username": "alice"`, `ssh admin@host` | `--user=USERNAME`, `"username": "USERNAME"`, `ssh USERNAME@host` |
 | Passwords | `password=hunter2`, `--password "x"`, `curl -u bob:pw` | `password=PASSWD`, `--password "PASSWD"`, `curl -u USERNAME:PASSWD` |
 | Credentials in URLs | `postgres://u:p@db/app` | `postgres://USERNAME:PASSWD@host1.example.com/app` |
@@ -34,7 +34,7 @@ Notes:
 - Domain names in links are always replaced. Bare domains in text are only replaced when they end in a known TLD (`.com`, `.nl`, `.io`, `.local`, `.internal`, …), so code like `window.location` or `setup.py` stays untouched. Endings that double as file extensions (`.sh`, `.py`, `.md`, `.pl`, `.rs`, …) are skipped in plain text.
 - Domains become `example.com`, a name reserved for examples. Different domains are numbered `host1`, `host2`, … so you can still see which lines belong together.
 - Key and certificate blocks keep their `BEGIN`/`END` lines so you can still see what was pasted. The body becomes `PRIVKEY` (any private key, incl. OpenSSH, RSA, EC, PKCS#8 and PGP), `SSLCERT` (certificates and CRLs), `PUBKEY` or `PEMDATA` (anything else, e.g. a CSR). Blocks cut off before the `END` line and JSON-escaped blocks (`\n`) are handled too, as are PuTTY `.ppk` files.
-- Phone numbers: Dutch formats only (mobile, landline, 085/088, 0800/0900 and `+31`/`0031`, with spaces, dashes, dots or `(0)`). Dates like `01-12-2026 14:30` are left alone; other 10-digit numbers starting with `0` will be replaced.
+- Phone numbers: all Dutch formats (mobile, landline, 085/088, 0800/0900 and `+31`/`0031`, with spaces, dashes, dots or `(0)`), plus any international number starting with `+` (8–15 digits, e.g. `+49 (0)30 1234567`, `+1 (555) 123-4567`). Foreign numbers written without `+`, like `030 1234567` in Germany, are not caught. Dates like `01-12-2026 14:30` are left alone; other 10-digit numbers starting with `0` will be replaced.
 - Version numbers with four parts (`1.2.3.4`) look like IPs and will be replaced.
 
 ## Dictionary format
