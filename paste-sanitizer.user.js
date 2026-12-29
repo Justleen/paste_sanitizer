@@ -4,7 +4,7 @@
 // @homepage     https://github.com/Justleen/paste_sanitizer
 // @homepageURL  https://github.com/Justleen/paste_sanitizer
 // @supportURL   https://github.com/Justleen/paste_sanitizer/issues
-// @version      1.8.4
+// @version      1.12.0
 // @description  Find & replace text when you paste using your own dictionary (literal strings or regex).
 // @match        *://*/*
 // @run-at       document-start
@@ -20,7 +20,8 @@
   // Defaults
   // ---------------------------------------------------------------------------
   const DEFAULT_RULES = `# Your own find & replace rules, one per line:
-#   find => replace                exact text, also inside longer words
+#   find => replace                exact text, also inside longer words (any capitals if
+#                                  "Ignore capitals in keywords" is on)
 #   one | two | three => replace   several keywords for one replacement (\\| = a literal |)
 #   acme.nl | corp.acme => x       domain names also match subdomains (git.acme.nl), any case;
 #                                  switch "Domains in the dictionary" at the top turns them on/off
@@ -28,7 +29,7 @@
 #   find =>                        empty right side deletes the match
 # \\n and \\t work in the replacement. Lines starting with # are comments.
 # Order per paste: keyword & domain rules (longest keyword first) → keys & certificates →
-# username, password, domain and IP detectors → regex rules (top to bottom).
+# username, password, domain, IP and phone detectors → regex rules (top to bottom).
 
 acme.nl | acme-corp.com | intranet.acme => [DOMAIN]
 john.doe@acme.com | jdoe | John Doe => [ME]
@@ -41,12 +42,14 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     rulesText: DEFAULT_RULES,
     notify: true,
     detectIP: true,
+    detectPhone: true,
     detectFQDN: true,
     fqdnNumbered: true,
     detectUser: true,
     detectPass: true,
     detectKeys: true,
     dictDomains: true,
+    ignoreCase: true,
     disabledHosts: [],
     debug: false,
   };
@@ -152,6 +155,27 @@ Acme Corp | Acme BV | ACME => [COMPANY]
   const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
   const IPV4 = new RegExp(`(?<![\\d.])(?:${OCTET}\\.){3}${OCTET}(?![\\d]|\\.\\d)`, 'g');
 
+
+  // ---- Dutch phone numbers ---------------------------------------------------
+  // 06-12345678, 020 123 4567, 0546-123456, (020) 1234567, 088-1234567, 0800-1234,
+  // 0900-1234567, +31 6 12345678, 0031 20 1234567, +31 (0)6 12 34 56 78
+  const PSEP = '[ \\t]?[.\\-]?[ \\t]?'; // optional space, dash or dot between digits (never a newline)
+  const pd = (n) => `(?:${PSEP}\\d){${n}}`;
+  const PHONE_NL = new RegExp('(?<![\\w+@/.\\-])(?:' + [
+    `0(?:800|90[069])${pd(4)}(?:${pd(3)})?`, // freephone / paid service numbers
+    `(?:\\+|00)31${PSEP}(?:\\(0\\)${PSEP})?[1-9]${pd(8)}`, // international
+    `\\(0[1-9]\\d\\)${PSEP}\\d${pd(6)}`, // (020) 1234567
+    `\\(0[1-9]\\d\\d\\)${PSEP}\\d${pd(5)}`, // (0546) 123456
+    `0[1-9]${pd(8)}`, // national: 10 digits starting with 0
+  ].join('|') + ')(?![.\\-]?\\d|\\w)', 'g');
+  // any other international number: +32 2 123 45 67, +49 (0)30 1234567, +1 (555) 123-4567, +44 20 7946 0958
+  const PHONE_INTL = new RegExp(`(?<![\\w+@/.\\-])\\+[1-9](?:${PSEP}(?:\\(\\d{1,4}\\)${PSEP})?\\d){6,16}(?![.\\-]?\\d|\\w)`, 'g');
+  const intlDigits = (m) => m.replace(/\(0\)/g, '').replace(/\D/g, '').length; // E.164: 8–15 digits
+
+  // dates followed by a time are not phone numbers: 01-12-2026 14:30, 01.12.26 14:30
+  const DATE_4 = /^\d{1,2}([.\-/])\d{1,2}\1(?:19|20)\d\d(?!\d)/;
+  const DATE_2 = /^\d{1,2}([.\-/])\d{1,2}\1\d\d(?!\d)/;
+  const notPhone = (m, rest) => DATE_4.test(m) || (DATE_2.test(m) && /^:\d/.test(rest));
 
   // ---- Domains / FQDNs -------------------------------------------------------
   const CC_TLDS = ('ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz ' +
@@ -303,17 +327,29 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       r.push({ type: 'regex', re: IPV6, replace: TOK.ip });
       r.push({ type: 'regex', re: IPV4, replace: TOK.ip });
     }
+    if (o.detectPhone) {
+      r.push({
+        type: 'fn', label: 'PHONE', re: PHONE_NL,
+        fn: (m, off, str) => (notPhone(m, str.slice(off + m.length)) ? m : 'PHONE'),
+      }, {
+        type: 'fn', label: 'PHONE', re: PHONE_INTL,
+        fn: (m) => { const n = intlDigits(m); return n >= 8 && n <= 15 ? 'PHONE' : m; },
+      });
+    }
     return r;
   }
   const currentBuiltinOpts = () => ({
-    detectIP: get('detectIP'), detectUser: get('detectUser'), detectPass: get('detectPass'), detectKeys: get('detectKeys'), dictDomains: get('dictDomains'),
+    detectIP: get('detectIP'), detectPhone: get('detectPhone'), detectUser: get('detectUser'), detectPass: get('detectPass'), detectKeys: get('detectKeys'), dictDomains: get('dictDomains'), ignoreCase: get('ignoreCase'),
     detectFQDN: get('detectFQDN'), fqdnNumbered: get('fqdnNumbered'),
   });
 
   // Keyword & domain rules first (your exact values win), then built-in detectors, then regex rules
   // keyword & domain rules longest first, so john.doe@acme.com beats acme.com and intranet.acme beats ACME
-  const orderRules = (dict, builtins, domainsOn = true) => [
+  // ignoreCase: keyword rules also match other capitals (leen → Leen, LEEN)
+  const caseless = (r) => ({ ...r, re: new RegExp(r.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') });
+  const orderRules = (dict, builtins, domainsOn = true, ignoreCase = false) => [
     ...dict.filter((r) => r.type === 'literal' || (r.type === 'domain' && domainsOn))
+      .map((r) => (r.type === 'literal' && ignoreCase ? caseless(r) : r))
       .sort((a, b) => b.find.length - a.find.length),
     ...builtins,
     ...dict.filter((r) => r.type === 'regex'),
@@ -324,7 +360,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     const text = get('rulesText');
     const opts = currentBuiltinOpts();
     const key = text + '\u0000' + JSON.stringify(opts);
-    if (key !== cache.key) cache = { key, rules: orderRules(parseRules(text).rules, builtinRules(opts), opts.dictDomains) };
+    if (key !== cache.key) cache = { key, rules: orderRules(parseRules(text).rules, builtinRules(opts), opts.dictDomains, opts.ignoreCase) };
     return cache.rules;
   }
 
@@ -332,8 +368,18 @@ Acme Corp | Acme BV | ACME => [COMPANY]
   const TOKENS = ['IPADDR', 'USERNAME', 'PASSWD', 'PRIVKEY', 'SSLCERT', 'PUBKEY', 'PEMDATA', 'SSHKEY', 'KEYFP'];
   const countIn = (str, tok) => str.split(tok).length - 1;
 
+  // Text copied from Outlook / OWA, Word, Teams etc. is full of look-alike characters:
+  // non-breaking spaces ("John Doe" with U+00A0), zero-width spaces, soft hyphens and
+  // curly quotes. They make "John Doe", "password": "x" or 10.0.0.5 invisible to the rules,
+  // so they're turned into plain characters first (only used when something gets replaced).
+  const normalize = (s) => s
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\u00AD\u180E\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"');
+
   function sanitize(input, rules = getRules()) {
-    let text = input;
+    let text = normalize(input);
     let count = 0;
     const details = new Map(); // label → number of replacements
     const add = (label, n) => {
@@ -343,7 +389,13 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     };
     for (const r of rules) if (r.reset) r.reset();
     for (const r of rules) {
-      if (r.type === 'literal') {
+      if (r.type === 'literal' && r.re) {
+        const m = text.match(r.re);
+        if (m) {
+          add(labelOf(r.replace), m.length);
+          text = text.replace(r.re, () => r.replace);
+        }
+      } else if (r.type === 'literal') {
         const parts = text.split(r.find);
         if (parts.length > 1) {
           add(labelOf(r.replace), parts.length - 1);
@@ -412,7 +464,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     if (!original) return log('skipped: clipboard has no plain text (types:', [...e.clipboardData.types], ')');
 
     const { text, count, details } = sanitize(original);
-    if (!count || text === original) return log('nothing to replace, normal paste'); // untouched → native paste
+    if (!count) return log('nothing to replace, normal paste'); // nothing replaced → native paste, formatting kept
 
     e.preventDefault();
     e.stopImmediatePropagation(); // stop rich editors from inserting the original
@@ -577,7 +629,9 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     };
     const notifyCb = cb('notify', 'Show red warning when something is replaced');
     const domCb = cb('dictDomains', 'Domains in the dictionary (incl. subdomains)');
+    const caseCb = cb('ignoreCase', 'Ignore capitals in keywords (leen = Leen = LEEN)');
     const ipCb = cb('detectIP', 'IP addresses → IPADDR');
+    const phoneCb = cb('detectPhone', 'Phone numbers (Dutch & +international) → PHONE');
     const userCb = cb('detectUser', 'Usernames → USERNAME');
     const passCb = cb('detectPass', 'Passwords → PASSWD');
     const keysCb = cb('detectKeys', 'SSH keys & certificates → SSHKEY / PRIVKEY / SSLCERT');
@@ -589,10 +643,10 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       const parsed = parseRules(rulesTa.value);
       const errors = parsed.errors;
       const rules = orderRules(parsed.rules, builtinRules({
-        detectIP: ipCb.input.checked, detectUser: userCb.input.checked, detectPass: passCb.input.checked,
+        detectIP: ipCb.input.checked, detectPhone: phoneCb.input.checked, detectUser: userCb.input.checked, detectPass: passCb.input.checked,
         detectKeys: keysCb.input.checked,
         detectFQDN: fqdnCb.input.checked, fqdnNumbered: numCb.input.checked,
-      }), domCb.input.checked);
+      }), domCb.input.checked, caseCb.input.checked);
       errBox.textContent = errors.join('\n');
       const { text, count } = sanitize(testIn.value, rules);
       testOut.value = text;
@@ -601,14 +655,16 @@ Acme Corp | Acme BV | ACME => [COMPANY]
         : `${parsed.rules.length} dictionary rule(s) + built-in detectors`;
     }
     rulesTa.addEventListener('input', refresh);
-    for (const c of [domCb, ipCb, userCb, passCb, keysCb, fqdnCb, numCb]) c.input.addEventListener('change', refresh);
+    for (const c of [domCb, caseCb, ipCb, phoneCb, userCb, passCb, keysCb, fqdnCb, numCb]) c.input.addEventListener('change', refresh);
     testIn.addEventListener('input', refresh);
 
     function save() {
       set('rulesText', rulesTa.value);
       set('notify', notifyCb.input.checked);
       set('dictDomains', domCb.input.checked);
+      set('ignoreCase', caseCb.input.checked);
       set('detectIP', ipCb.input.checked);
+      set('detectPhone', phoneCb.input.checked);
       set('detectUser', userCb.input.checked);
       set('detectPass', passCb.input.checked);
       set('detectKeys', keysCb.input.checked);
@@ -623,9 +679,9 @@ Acme Corp | Acme BV | ACME => [COMPANY]
 
     const panel = h('div', { className: 'p' },
       h('h2', {}, '🧼 Paste Sanitizer'),
-      h('div', { className: 'opts' }, domCb.el, notifyCb.el, siteCb.el),
+      h('div', { className: 'opts' }, domCb.el, caseCb.el, notifyCb.el, siteCb.el),
       h('h3', {}, 'Built-in detectors'),
-      h('div', { className: 'opts' }, ipCb.el, userCb.el, passCb.el, keysCb.el),
+      h('div', { className: 'opts' }, ipCb.el, phoneCb.el, userCb.el, passCb.el, keysCb.el),
       h('div', { className: 'opts', style: 'margin-top:6px' },
         fqdnCb.el, numCb.el),
       h('h3', {}, 'Dictionary'),
