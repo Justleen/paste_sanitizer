@@ -4,7 +4,7 @@
 // @homepage     https://github.com/Justleen/paste_sanitizer
 // @homepageURL  https://github.com/Justleen/paste_sanitizer
 // @supportURL   https://github.com/Justleen/paste_sanitizer/issues
-// @version      1.10.0
+// @version      1.11.0
 // @description  Find & replace text when you paste using your own dictionary (literal strings or regex).
 // @match        *://*/*
 // @run-at       document-start
@@ -167,6 +167,10 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     `\\(0[1-9]\\d\\d\\)${PSEP}\\d${pd(5)}`, // (0546) 123456
     `0[1-9]${pd(8)}`, // national: 10 digits starting with 0
   ].join('|') + ')(?![.\\-]?\\d|\\w)', 'g');
+  // any other international number: +32 2 123 45 67, +49 (0)30 1234567, +1 (555) 123-4567, +44 20 7946 0958
+  const PHONE_INTL = new RegExp(`(?<![\\w+@/.\\-])\\+[1-9](?:${PSEP}(?:\\(\\d{1,4}\\)${PSEP})?\\d){6,16}(?![.\\-]?\\d|\\w)`, 'g');
+  const intlDigits = (m) => m.replace(/\(0\)/g, '').replace(/\D/g, '').length; // E.164: 8–15 digits
+
   // dates followed by a time are not phone numbers: 01-12-2026 14:30, 01.12.26 14:30
   const DATE_4 = /^\d{1,2}([.\-/])\d{1,2}\1(?:19|20)\d\d(?!\d)/;
   const DATE_2 = /^\d{1,2}([.\-/])\d{1,2}\1\d\d(?!\d)/;
@@ -326,6 +330,9 @@ Acme Corp | Acme BV | ACME => [COMPANY]
       r.push({
         type: 'fn', label: 'PHONE', re: PHONE_NL,
         fn: (m, off, str) => (notPhone(m, str.slice(off + m.length)) ? m : 'PHONE'),
+      }, {
+        type: 'fn', label: 'PHONE', re: PHONE_INTL,
+        fn: (m) => { const n = intlDigits(m); return n >= 8 && n <= 15 ? 'PHONE' : m; },
       });
     }
     return r;
@@ -610,7 +617,7 @@ Acme Corp | Acme BV | ACME => [COMPANY]
     const domCb = cb('dictDomains', 'Domains in the dictionary (incl. subdomains)');
     const caseCb = cb('ignoreCase', 'Ignore capitals in keywords (leen = Leen = LEEN)');
     const ipCb = cb('detectIP', 'IP addresses → IPADDR');
-    const phoneCb = cb('detectPhone', 'Dutch phone numbers → PHONE');
+    const phoneCb = cb('detectPhone', 'Phone numbers (Dutch & +international) → PHONE');
     const userCb = cb('detectUser', 'Usernames → USERNAME');
     const passCb = cb('detectPass', 'Passwords → PASSWD');
     const keysCb = cb('detectKeys', 'SSH keys & certificates → SSHKEY / PRIVKEY / SSLCERT');
